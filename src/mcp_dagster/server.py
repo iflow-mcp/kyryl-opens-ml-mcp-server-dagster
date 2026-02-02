@@ -1,4 +1,5 @@
 import json
+import os
 from typing import Any, Dict, List, Optional, Union
 
 import httpx
@@ -8,18 +9,123 @@ from mcp.server.fastmcp import FastMCP
 class DagsterGraphqlClient:
     """Client for interacting with Dagster GraphQL API"""
 
-    def __init__(self, graphql_url: str = "http://localhost:3000/graphql"):
+    def __init__(self, graphql_url: str = None):
+        if graphql_url is None:
+            graphql_url = os.environ.get("DAGSTER_GRAPHQL_URL", "http://localhost:3000/graphql")
         self.graphql_url = graphql_url
 
     async def execute_graphql(
         self, query: str, variables: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Execute a GraphQL query against the Dagster API"""
+        # Check if in demo mode (for testing without actual Dagster instance)
+        if os.environ.get("DAGSTER_DEMO_MODE") == "true":
+            return self._demo_response(query, variables)
+        
         async with httpx.AsyncClient() as client:
             response = await client.post(
                 self.graphql_url, json={"query": query, "variables": variables or {}}
             )
             return response.json()
+
+    def _demo_response(self, query: str, variables: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Return demo responses for testing without actual Dagster instance"""
+        if "repositoriesOrError" in query:
+            return {
+                "data": {
+                    "repositoriesOrError": {
+                        "nodes": [
+                            {"name": "__repository__", "location": {"name": "__file_location__"}}
+                        ]
+                    }
+                }
+            }
+        elif "repositoryOrError" in query and "jobs" in query:
+            return {
+                "data": {
+                    "repositoryOrError": {
+                        "jobs": [
+                            {"name": "example_job", "description": "Example job for demo"}
+                        ]
+                    }
+                }
+            }
+        elif "repositoryOrError" in query and "assetNodes" in query:
+            return {
+                "data": {
+                    "repositoryOrError": {
+                        "assetNodes": [
+                            {"assetKey": {"path": ["example_asset"]}, "description": "Example asset"}
+                        ]
+                    }
+                }
+            }
+        elif "runsOrError" in query:
+            return {
+                "data": {
+                    "runsOrError": {
+                        "results": [
+                            {
+                                "runId": "demo_run_1",
+                                "status": "SUCCESS",
+                                "jobName": "example_job",
+                                "startTime": "2024-01-01T00:00:00",
+                                "endTime": "2024-01-01T00:05:00"
+                            }
+                        ]
+                    }
+                }
+            }
+        elif "runOrError" in query:
+            return {
+                "data": {
+                    "runOrError": {
+                        "runId": variables.get("runId", "demo_run_1") if variables else "demo_run_1",
+                        "status": "SUCCESS",
+                        "jobName": "example_job",
+                        "startTime": "2024-01-01T00:00:00",
+                        "endTime": "2024-01-01T00:05:00",
+                        "tags": []
+                    }
+                }
+            }
+        elif "launchRun" in query:
+            return {
+                "data": {
+                    "launchRun": {
+                        "__typename": "LaunchRunSuccess",
+                        "run": {
+                            "runId": "demo_run_new",
+                            "status": "STARTED"
+                        }
+                    }
+                }
+            }
+        elif "terminateRun" in query:
+            return {
+                "data": {
+                    "terminateRun": {
+                        "__typename": "TerminateRunSuccess",
+                        "run": {
+                            "runId": variables.get("runId", "demo_run_1") if variables else "demo_run_1",
+                            "status": "CANCELED"
+                        }
+                    }
+                }
+            }
+        elif "assetOrError" in query:
+            return {
+                "data": {
+                    "assetOrError": {
+                        "key": {"path": ["example_asset"]},
+                        "definition": {
+                            "description": "Example asset description",
+                            "jobNames": ["example_job"]
+                        }
+                    }
+                }
+            }
+        return {"data": {}}
 
     async def list_repositories(self) -> Dict[str, Union[List[Dict[str, str]], str]]:
         """List all available Dagster repositories"""
@@ -379,7 +485,7 @@ class DagsterGraphqlClient:
     async def terminate_run(self, run_id: str) -> Dict[str, Any]:
         """Terminate an in-progress Dagster run"""
         query = """
-        mutation TerminateRunMutation($runId: String!) {
+        mutation TerminateRunMutation($runId: ID!) {
           terminateRun(runId: $runId) {
             __typename
             ... on TerminateRunSuccess {
@@ -490,7 +596,7 @@ class DagsterGraphqlClient:
 
 mcp = FastMCP(
     "Dagster Explorer",
-    description="A simple MCP server for Dagster",
+    instructions="A simple MCP server for Dagster",
     dependencies=["httpx"],
 )
 dagster_client = DagsterGraphqlClient()
@@ -562,5 +668,6 @@ async def get_asset_info(asset_key: str) -> dict:
 
 
 if __name__ == "__main__":
-    # Run with SSE transport
-    mcp.run(transport="sse")
+    # Run with configurable transport (supports stdio and sse)
+    transport = os.environ.get("DAGSTER_TRANSPORT", "stdio")
+    mcp.run(transport=transport)

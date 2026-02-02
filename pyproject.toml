@@ -1,5 +1,5 @@
 [project]
-name = "mcp-server-dagster"
+name = "iflow-mcp_kyryl-opens-ml_mcp-server-dagster"
 version = "0.1.2"
 description = "Add your description here"
 readme = "README.md"
